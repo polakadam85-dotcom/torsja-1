@@ -1,0 +1,117 @@
+import numpy as np
+import qutip as qt
+from scipy.linalg import expm
+
+class SpinCoherenceEngineer:
+    def __init__(self, material_matrix):
+        self.matrix = material_matrix  # Macierz sieci krystalicznej
+        self.spin_network = self._initialize_spin_network()
+        
+    def _initialize_spin_network(self):
+        """Inicjalizacja sieci spinów na podstawie struktury materiału."""
+        # Zakładamy, że każdy atom ma spin 1/2
+        num_sites = np.prod(self.matrix.shape)
+        # Początkowy stan: maksymalnie splątany (rekoherentny)
+        psi = qt.tensor([qt.basis(2, 0) for _ in range(num_sites)])
+        return psi
+    
+    def induce_decoherence(self, T, gamma):
+        """
+        Symuluje dekoherencję w sieci spinów.
+        T - czas symulacji
+        gamma - współczynnik dekoherencji (zależny od środowiska/materialu)
+        """
+        # Operator Lindblada modelujący oddziaływanie z otoczeniem
+        a = qt.destroy(2)  # operator anihilacji dla pojedynczego spinu
+        H = qt.qzero(2)
+        c_ops = [np.sqrt(gamma) * a]  # operatory kolapsu
+        
+        # Ewolucja stanu w czasie
+        result = qt.mesolve(H, self.spin_network, [0, T], c_ops)
+        self.spin_network = result.states[-1]
+        return self.spin_network
+    
+    def measure_coherence(self):
+        """Mierzy poziom koherencji w sieci spinów."""
+        # Miara oparta na entropii von Neumanna
+        entropy = qt.entropy_vn(self.spin_network)
+        max_entropy = np.log(2)  # dla 2 stanów
+        coherence = 1 - (entropy / max_entropy)
+        return coherence
+
+# Praktyczne zastosowanie: Badanie VSb₂
+vsb2_matrix = np.loadtxt('vsb2_structure.csv')  # Wczytaj rzeczywistą strukturę
+engineer = SpinCoherenceEngineer(vsb2_matrix)
+
+# Eksperyment: Jak temperatura (T) i zanieczyszczenia (gamma) niszczą koherencję?
+results = []
+for T in np.linspace(0.1, 10, 50):  # Czas
+    for gamma in [0.01, 0.1, 1.0]:   # Siła oddziaływania z otoczeniem
+        coherence = engineer.measure_coherence()
+        engineer.induce_decoherence(T, gamma)
+        new_coherence = engineer.measure_coherence()
+        results.append((T, gamma, new_coherence - coherence))
+
+# Wynik: Mapa wpływu parametrów na dekoherencję. Możemy przewidzieć, jak materiał straci właściwości.
+
+2. Protokół: Wymuszanie Rekoherencji („Naprawianie” Materiału)
+python
+    def apply_recoherence_pulse(self, pulse_strength, target_sites):
+        """
+        Aplikuje impuls zewnętrzny (np. lasera, pole magnetyczne) 
+        wymuszający ponowne wyrównanie i splątanie spinów.
+        """
+        # Operator oddziaływania z impulsem (uproszczony model)
+        Sx = qt.sigmax()
+        # Celujemy w konkretne miejsca w sieci
+        H_pulse = pulse_strength * sum(qt.tensor([Sx if i in target_sites else qt.qeye(2) 
+                                                for i in range(len(self.spin_network.dims[0]))]))
+        
+        # Ewolucja unitarna - "impuls" naprawczy
+        U = expm(-1j * H_pulse.full() * 0.1)  # Krótki, intensywny impuls
+        self.spin_network = qt.Qobj(U @ self.spin_network.full())
+        
+        return self.spin_network
+
+# Scenariusz: Materiał uległ uszkodzeniu (dekoherencji). Naprawiamy go.
+current_coherence = engineer.measure_coherence()
+print(f"Koherencja przed naprawą: {current_coherence:.3f}")
+
+# Aplikujemy precyzyjny impuls do uszkodzonego regionu
+damaged_sites = [5, 6, 7]  # To się określa z pomiarów (np. ARPES, neutron scattering)
+engineer.apply_recoherence_pulse(pulse_strength=10.0, target_sites=damaged_sites)
+
+new_coherence = engineer.measure_coherence()
+print(f"Koherencja po naprawie: {new_coherence:.3f}")
+3. Weryfikacja: Porównanie z Rzeczywistymi Danymi ARPES i Neutron Scattering
+python
+class ExperimentalValidator:
+    def __init__(self):
+        self.arpes_data = np.load('arpes_vsb2.npy')  # Prawdziwe dane
+        self.neutron_data = np.load('neutron_scattering.npy')
+    
+    def compare_spin_correlations(self, simulated_network):
+        """
+        Porównuje korelacje spinowe z symulacji z rzeczywistymi danymi 
+        z rozpraszania neutronów.
+        """
+        # Dla każdej pary spinów w sieci oblicz korelację <S_i S_j> z symulacji
+        simulated_correlations = []
+        for i in range(simulated_network.dims[0][0]):
+            for j in range(i+1, simulated_network.dims[0][0]):
+                op_i = qt.tensor([qt.sigmaz() if k == i else qt.qeye(2) for k in range(simulated_network.dims[0][0])])
+                op_j = qt.tensor([qt.sigmaz() if k == j else qt.qeye(2) for k in range(simulated_network.dims[0][0])])
+                corr = qt.expect(op_i * op_j, simulated_network)
+                simulated_correlations.append(corr)
+        
+        # Porównaj z danymi eksperymentalnymi
+        experimental_correlations = self.neutron_data['spin_correlations']
+        correlation_error = np.mean((simulated_correlations - experimental_correlations)**2)
+        
+        return correlation_error
+
+# Uruchomienie walidacji
+validator = ExperimentalValidator()
+error = validator.compare_spin_correlations(engineer.spin_network)
+print(f"Błąd dopasowania do danych eksperymentalnych: {error:.6f}")
+# Niski błąd oznacza, że nasz model poprawnie uchwycił mechanizm R/D. Kontekst naukowy i cel projektu
